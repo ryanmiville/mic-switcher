@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Builds MicSwitcher.app into .build/bundle/. It installs nothing; scripts/install does that.
+#
+#   scripts/bundle            release build
+#   scripts/bundle --debug    debug build (faster to build)
+#
+# The version comes from VERSION. BUILD_NUMBER sets the bundle's build number (CFBundleVersion),
+# which releases count up; without it, it is the version. CODESIGN_IDENTITY picks a signing
+# identity; the default is an ad hoc signature. macOS only.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+[[ "$(uname -s)" == Darwin ]] || { echo "bundle: macOS only" >&2; exit 2; }
+
+configuration=release
+[[ "${1:-}" == "--debug" ]] && configuration=debug
+version=$(tr -d '[:space:]' < VERSION)
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bundle: VERSION must be x.y.z" >&2; exit 1; }
+build_number=${BUILD_NUMBER:-$version}
+exe=MicSwitcher
+
+swift build -c "$configuration" --product "$exe"
+products=$(swift build -c "$configuration" --show-bin-path)
+
+app=".build/bundle/$exe.app"
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp "$products/$exe" "$app/Contents/MacOS/$exe"
+sed -e "s/@VERSION@/$version/g" -e "s/@BUILD@/$build_number/g" packaging/Info.plist > "$app/Contents/Info.plist"
+printf 'APPL????' > "$app/Contents/PkgInfo"
+plutil -lint "$app/Contents/Info.plist" >/dev/null
+
+sign=${CODESIGN_IDENTITY:--}
+signing=(--force --options runtime --sign "$sign")
+[[ "$sign" == - ]] || signing+=(--timestamp=none)
+codesign "${signing[@]}" "$app"
+codesign --verify --deep --strict "$app"
+echo "Built $app"

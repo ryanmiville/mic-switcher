@@ -1,0 +1,64 @@
+# Publishes a GitHub release for every change on main that passes Verify: MicSwitcher.zip and
+# release.json, from scripts/package. The cask in ryanmiville/homebrew-tap points at the newest
+# release (its "Update Mic Switcher" workflow checks release.json and the zip's hash first).
+#
+# With a TAP_DISPATCH_TOKEN secret (a token that can run workflows in the tap), the tap updates
+# right away instead of on its daily schedule.
+name: Release
+
+on:
+  workflow_run:
+    workflows: [Verify]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # A Verify run that passed for a push to main, or a manual run from main.
+    if: >-
+      github.repository == 'ryanmiville/mic-switcher' && (
+        (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
+          && github.event.workflow_run.event == 'push') ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.4.app/Contents/Developer
+      GH_TOKEN: ${{ github.token }}
+      SOURCE: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+
+      - name: Package
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: scripts/package
+
+      - name: Publish the release
+        run: |
+          TAG="$(python3 -c 'import json; print(json.load(open("dist/release.json"))["tag"])')"
+          VERSION="$(python3 -c 'import json; print(json.load(open("dist/release.json"))["version"])')"
+          gh release create "$TAG" dist/MicSwitcher.zip dist/release.json \
+            --repo "$GITHUB_REPOSITORY" --target "$SOURCE" \
+            --title "Mic Switcher ${VERSION/,/ build }" --notes-file dist/release-notes.md --latest
+
+      - name: Update the tap now
+        env:
+          TAP_DISPATCH_TOKEN: ${{ secrets.TAP_DISPATCH_TOKEN }}
+        run: |
+          if [ -z "$TAP_DISPATCH_TOKEN" ]; then
+            echo "No TAP_DISPATCH_TOKEN secret; the tap picks this release up on its daily schedule."
+            exit 0
+          fi
+          GH_TOKEN="$TAP_DISPATCH_TOKEN" gh workflow run mic-switcher.yml --repo ryanmiville/homebrew-tap

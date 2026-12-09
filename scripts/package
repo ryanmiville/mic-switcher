@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Packages a release for the Homebrew cask in ryanmiville/homebrew-tap: builds MicSwitcher.app with
+# scripts/bundle, zips it, and writes dist/release.json, which the tap checks before pointing the
+# cask at a release. CI's Release workflow runs it; it runs on any Mac too.
+#
+#   BUILD_NUMBER=12 scripts/package
+#
+# The release is version <VERSION>,<BUILD_NUMBER> and tag v<VERSION>-<BUILD_NUMBER>. macOS only.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+[[ "$(uname -s)" == Darwin ]] || { echo "package: macOS only" >&2; exit 2; }
+: "${BUILD_NUMBER:?package: set BUILD_NUMBER to the build number of the release}"
+[[ "$BUILD_NUMBER" =~ ^[0-9]+$ ]] || { echo "package: BUILD_NUMBER must be a number" >&2; exit 2; }
+
+name=MicSwitcher
+version=$(tr -d '[:space:]' < VERSION)
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "package: couldn't read the version" >&2; exit 1; }
+tag="v$version-$BUILD_NUMBER"
+source=$(git rev-parse HEAD)
+
+BUILD_NUMBER="$BUILD_NUMBER" scripts/bundle
+app=".build/bundle/$name.app"
+[[ "$(lipo -archs "$app/Contents/MacOS/$name")" == arm64 ]] \
+  || { echo "package: the cask is for Apple silicon; $app isn't arm64" >&2; exit 1; }
+
+rm -rf dist
+mkdir -p dist
+ditto -c -k --keepParent --sequesterRsrc "$app" "dist/$name.zip"
+sha256=$(shasum -a 256 "dist/$name.zip" | cut -d ' ' -f1)
+
+cat >dist/release.json <<JSON
+{
+  "version": "$version,$BUILD_NUMBER",
+  "tag": "$tag",
+  "sha256": "$sha256",
+  "source": "$source"
+}
+JSON
+
+cat >dist/release-notes.md <<NOTES
+Mic Switcher $version, build $BUILD_NUMBER, from $source.
+
+Install with \`brew install --cask ryanmiville/tap/mic-switcher\`; update with
+\`brew update && brew upgrade --cask ryanmiville/tap/mic-switcher\`.
+NOTES
+
+echo "Packaged $tag: dist/$name.zip ($sha256)"

@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Builds MicSwitcher.app with scripts/bundle, copies it to ~/Applications and opens it.
+# Use this or the Homebrew cask, not both: they share a bundle identifier. macOS only.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+scripts/bundle
+pkill -x MicSwitcher || true
+mkdir -p ~/Applications
+rm -rf ~/Applications/MicSwitcher.app
+cp -R .build/bundle/MicSwitcher.app ~/Applications/
+open ~/Applications/MicSwitcher.app
+echo "Installed ~/Applications/MicSwitcher.app"
